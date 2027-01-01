@@ -57,19 +57,50 @@ export interface StackWarning {
 export interface MedicineMeta {
   coverageNotice?: string;
   medicineNotices?: string[];
+  /** Stored conditions nothing checks, and the server's sentence about them. */
+  unrecognisedConditions?: string[];
+  unrecognisedConditionsNote?: string;
 }
 
-/** Only the two medicine fields, so nothing else from `meta` rides along by accident. */
+/** The lines a terminal prints once about the caller: the medicines, then the conditions nothing checks. */
+export function callerNoticeLines(meta: {
+  coverageNotice?: string | null;
+  medicineNotices?: string[];
+  unrecognisedConditions?: string[];
+  unrecognisedConditionsNote?: string;
+}): string[] {
+  const unread = meta.unrecognisedConditionsNote
+    ? `${(meta.unrecognisedConditions ?? []).join(', ')}. ${meta.unrecognisedConditionsNote}`
+    : null;
+  return [meta.coverageNotice, ...(meta.medicineNotices ?? []), unread].filter((line): line is string =>
+    Boolean(line),
+  );
+}
+
+/** Only these fields, so nothing else from `meta` rides along by accident. */
 export function medicineMetaOf(meta: MedicineMeta | undefined): MedicineMeta {
   return {
     ...(meta?.coverageNotice ? { coverageNotice: meta.coverageNotice } : {}),
     ...(meta?.medicineNotices?.length ? { medicineNotices: meta.medicineNotices } : {}),
+    ...(meta?.unrecognisedConditionsNote
+      ? {
+          unrecognisedConditions: meta.unrecognisedConditions,
+          unrecognisedConditionsNote: meta.unrecognisedConditionsNote,
+        }
+      : {}),
   };
+}
+
+/** `pull`, `push` and `sync` write what this returns over a stack, so an answer that is not a stack list is a failed read, never "empty". */
+function readStackOrThrow(data: CloudStack | undefined): CloudStack {
+  if (!data || !Array.isArray(data.supplements))
+    throw new Error('Could not read your stack, so nothing was changed. Please retry.');
+  return data;
 }
 
 export async function getCloudStack(fetchImpl?: typeof fetch): Promise<CloudStack> {
   const res = await apiGetAuthed<{ data: CloudStack }>('/me/stack', requireToken(), { fetchImpl });
-  return res.data;
+  return readStackOrThrow(res.data);
 }
 
 /** The same fetch, keeping the server's warnings. */
@@ -81,7 +112,11 @@ export async function getCloudStackWithWarnings(
     requireToken(),
     { fetchImpl },
   );
-  return { stack: res.data, warnings: res.meta?.warnings ?? [], ...medicineMetaOf(res.meta) };
+  return {
+    stack: readStackOrThrow(res.data),
+    warnings: res.meta?.warnings ?? [],
+    ...medicineMetaOf(res.meta),
+  };
 }
 
 /** An item to write to the cloud stack — slug plus optional metadata to preserve. */

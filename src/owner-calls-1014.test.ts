@@ -222,6 +222,34 @@ describe('O-5 on the CLI and MCP: population_blocked for any product prints its 
     expect(j.error.footer).toBe(PRESTART);
   });
 
+  it('a restart a medicine stops (items 276a to 276c): every paragraph is printed, in the order the server sends', async () => {
+    const paragraphs = [
+      'WHY: it stays paused',
+      'AGAIN: a restart is a start',
+      'sertraline: advice one',
+      'warfarin: advice two',
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        refusal(409, {
+          error: 'population_blocked',
+          blockedBy: 'medicine',
+          message: paragraphs.join('\n\n'),
+          paragraphs,
+        }),
+      ),
+    );
+    const r = await capture(() =>
+      runExperimentRestart(ID, { screen: ['red-flag-signs=none'], record: {} as never }, false),
+    );
+    const p = await capture(async () => printError(r.error));
+    const shown = plain(r.out + p.err);
+    const at = paragraphs.map((x) => shown.indexOf(x));
+    expect(Math.min(...at), shown).toBeGreaterThan(-1);
+    expect(at).toEqual([...at].sort((x, y) => x - y));
+  });
+
   it('MCP supstack_experiment_start: message, footer and rule relayed first', async () => {
     vi.stubGlobal(
       'fetch',

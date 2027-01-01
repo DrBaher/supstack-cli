@@ -13,6 +13,8 @@ const GradeResponse = z.object({
     letter: z.enum(['A', 'B', 'C', 'D', 'F']),
     score: z.number(),
     ratingLabel: z.string().default(''),
+    /** True while a critical pair is in the stack: the letter and its word are not shown then. */
+    letterWithheld: z.boolean().default(false),
     summary: z.string().default(''),
     verdict: z.string(),
     goalsSource: z.enum(['provided', 'inferred']),
@@ -45,7 +47,15 @@ const GradeResponse = z.object({
       )
       .default([]),
     stack: z.array(z.string()),
+    benefitWarnings: z.array(z.string()).optional(), // item 975-1
     unknownSupplements: z.array(z.string()).default([]),
+    medicines: z
+      .object({
+        names: z.array(z.string()),
+        notices: z.array(z.string()).default([]),
+        warnings: z.array(z.object({ slug: z.string(), warnings: z.array(z.string()) })).default([]),
+      })
+      .optional(),
     unknownGoals: z.array(z.string()).default([]),
   }),
 });
@@ -85,7 +95,7 @@ export const rate = defineCapability({
     toolName: 'supstack_rate_stack',
     description:
       "Grade a supplement stack A–F (and 0–100) by how well it covers a set of goals, with a per-goal coverage breakdown and the gaps. Pass `supplements` (slugs) to grade a specific list; omit to grade the user's saved local stack. Pass `goals` (goal ids) to grade against them; omit to use the user's account goals when signed in, otherwise the goals are inferred from the stack. " +
-      "When relaying the result to a user, use the response's plain-language `summary` field (it explains what the score and letter mean) rather than the bare `score`/`letter`. Always tell the user whether goals were given or inferred (`goalsSource`), and that they can pass their own `goals` to get a score tailored to them. To turn a user's plain-language goals into the `goals` ids this tool expects, call `supstack_goals` first.",
+      "When relaying the result to a user, use the response's plain-language `summary` field (it explains what the score and letter mean) rather than the bare `score`/`letter`. When `letterWithheld` is true, do not show the letter or its word. Always tell the user whether goals were given or inferred (`goalsSource`), and that they can pass their own `goals` to get a score tailored to them. To turn a user's plain-language goals into the `goals` ids this tool expects, call `supstack_goals` first.",
   },
   handler: async (input): Promise<GradeData> => {
     // Supplements: explicit list → cloud stack → local stack.
@@ -154,14 +164,26 @@ const RATING_FALLBACK: Record<GradeData['letter'], string> = {
 
 function renderGrade(d: GradeData): string {
   const out: string[] = [];
+  // item 975-1: above the grade, which counts that supplement as covering a goal.
+  for (const w of d.benefitWarnings ?? []) out.push(yellow(`⚠ ${w}`));
+  // Medicines passed among the supplements come first, above the grade.
+  if (d.medicines) {
+    for (const notice of d.medicines.notices) out.push(yellow(`⚠ ${notice}`));
+    for (const item of d.medicines.warnings)
+      for (const w of item.warnings) out.push(yellow(`⚠ ${item.slug}: ${w}`));
+    out.push(`${bold('Medications:')} ${d.medicines.names.join(', ')}`);
+    out.push('');
+  }
   const word = (d.ratingLabel || RATING_FALLBACK[d.letter]).toLowerCase();
   // Headline that makes the letter + number meaningful on their own, and flags
   // inferred goals right at the score, e.g.
   // "Stack grade: D · 41/100 · weak match for inferred goals".
   const forWhat = d.goalsSource === 'provided' ? 'for your goals' : 'for inferred goals';
-  out.push(
-    `${bold('Stack grade:')} ${letterColor(d.letter)}  ${dim('·')}  ${dim(`${d.score}/100`)}  ${dim('·')}  ${word} match ${forWhat}`,
-  );
+  if (d.letterWithheld) out.push(`${bold('Goal coverage:')} ${d.score}/100`);
+  else
+    out.push(
+      `${bold('Stack grade:')} ${letterColor(d.letter)}  ${dim('·')}  ${dim(`${d.score}/100`)}  ${dim('·')}  ${word} match ${forWhat}`,
+    );
   out.push(d.verdict);
   out.push('');
 
@@ -206,8 +228,9 @@ function renderGrade(d: GradeData): string {
   } else {
     out.push(dim(`Graded against the goals you gave: ${d.goals.map((g) => g.name).join(', ')}.`));
   }
-  if (d.unknownSupplements.length) {
-    out.push(dim(`Skipped unknown: ${d.unknownSupplements.join(', ')}`));
+  const skipped = d.unknownSupplements.filter((u) => !d.medicines?.names.includes(u));
+  if (skipped.length) {
+    out.push(dim(`Skipped unknown: ${skipped.join(', ')}`));
   }
   return out.join('\n');
 }

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { defineCapability } from '../capability';
+import { checkFirstLines, ratingText, withoutConflictingRating } from '../check-first';
 import { EVIDENCE_TIER_MIN, evidenceLevelOf } from '../evidence-tiers';
 import { apiGet } from '../http';
 import { bold, dim, green, yellow } from '../output';
@@ -12,6 +13,8 @@ const SuggestResponse = z.object({
       name: z.string(),
       type: z.string(),
       matchScore: z.number().optional(),
+      safetyLabel: z.string().optional(),
+      benefitWarning: z.string().optional(),
     }),
   ),
 });
@@ -22,8 +25,18 @@ const ListResponse = z.object({
       slug: z.string(),
       name: z.string(),
       type: z.string(),
-      evidence: z.object({ score: z.number().optional(), level: z.string().optional() }).optional(),
-      safety: z.object({ overallRating: z.string().optional() }).optional(),
+      benefitWarning: z.string().optional(),
+      evidence: z
+        .object({ score: z.number().nullish(), level: z.string().nullish(), scored: z.boolean().optional() })
+        .optional(),
+      safety: z
+        .object({
+          overallRating: z.string().optional(),
+          checkFirst: z.array(z.string()).optional(),
+          safetyLabel: z.string().optional(),
+        })
+        .transform(withoutConflictingRating)
+        .optional(),
     }),
   ),
   meta: z.object({ total: z.number().optional() }).optional(),
@@ -33,9 +46,16 @@ export interface SupplementHit {
   slug: string;
   name: string;
   type: string;
-  evidenceScore?: number;
-  evidenceLevel?: string;
+  /** `null` for an unscored entry. */
+  evidenceScore?: number | null;
+  evidenceLevel?: string | null;
   safety?: string;
+  /** In place of `safety`, when a warning of the entry conflicts with it. */
+  checkFirst?: string[];
+  /** The words for a `caution` rating, from the API. */
+  safetyLabel?: string;
+  /** A safety sentence that belongs with this supplement's benefit (item 975-1). */
+  benefitWarning?: string;
   matchScore?: number;
 }
 
@@ -87,6 +107,8 @@ export const search = defineCapability({
         name: d.name,
         type: d.type,
         matchScore: d.matchScore,
+        ...(d.safetyLabel ? { safetyLabel: d.safetyLabel } : {}),
+        ...(d.benefitWarning ? { benefitWarning: d.benefitWarning } : {}),
       }));
     }
 
@@ -115,9 +137,12 @@ export const search = defineCapability({
       slug: d.slug,
       name: d.name,
       type: d.type,
-      evidenceScore: d.evidence?.score,
+      evidenceScore: d.evidence?.scored === false ? null : d.evidence?.score,
       evidenceLevel: d.evidence?.level,
       safety: d.safety?.overallRating,
+      ...(d.safety?.checkFirst ? { checkFirst: d.safety.checkFirst } : {}),
+      ...(d.safety?.safetyLabel ? { safetyLabel: d.safety.safetyLabel } : {}),
+      ...(d.benefitWarning ? { benefitWarning: d.benefitWarning } : {}),
     }));
   },
   format: {
@@ -126,7 +151,8 @@ export const search = defineCapability({
       return hits
         .map((h) => {
           const meta: string[] = [dim(h.type)];
-          if (h.evidenceScore !== undefined) {
+          if (h.evidenceScore === null) meta.push('evidence not scored');
+          else if (h.evidenceScore !== undefined) {
             const s = `${h.evidenceScore}/10`;
             // Colour by canonical tier: Strong and above green, below Moderate yellow.
             const tier = evidenceLevelOf(h.evidenceScore);
@@ -134,9 +160,15 @@ export const search = defineCapability({
               tier === 'strong' || tier === 'very-strong' ? green(s) : tier === 'moderate' ? s : yellow(s);
             meta.push(`evidence ${score}${h.evidenceLevel ? ` (${h.evidenceLevel})` : ''}`);
           }
-          if (h.safety) meta.push(`safety: ${h.safety}`);
+          const rating = ratingText(h.safety, h.safetyLabel);
+          if (rating) meta.push(`safety: ${rating}`);
           if (h.matchScore !== undefined) meta.push(dim(`match ${h.matchScore}`));
-          return `${bold(h.name)} ${dim(h.slug)}\n  ${meta.join('  ·  ')}`;
+          return [
+            `${bold(h.name)} ${dim(h.slug)}`,
+            `  ${meta.join('  ·  ')}`,
+            ...(h.benefitWarning ? [`  ⚠ ${h.benefitWarning}`] : []),
+            ...checkFirstLines(h.checkFirst),
+          ].join('\n');
         })
         .join('\n');
     },

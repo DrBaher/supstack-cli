@@ -71,6 +71,17 @@ describe('studies capability — retraction marker', () => {
     expect(out.studies[0]!.retractionNotice).toBe(retracted.retractionNotice);
   });
 
+  it('keeps the notice type through the zod schema and the json output', async () => {
+    const withType = { ...concern, retractionNoticeType: 'expression_of_concern' };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonRes({ data: [withType] })));
+    const { studies: rows } = await studies.handler({ sort: 'newest', limit: 10 } as never);
+    expect(rows[0]!.retractionNoticeType).toBe('expression_of_concern');
+    const out = studies.format.json({ studies: rows, total: 1 }) as {
+      studies: { retractionNoticeType?: string | null }[];
+    };
+    expect(out.studies[0]!.retractionNoticeType).toBe('expression_of_concern');
+  });
+
   it('an older API without the fields still parses (flags optional)', async () => {
     const { retracted: _r, retractionNotice: _n, ...legacy } = clean;
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonRes({ data: [legacy] })));

@@ -1,6 +1,6 @@
 {
   "name": "@supstack/cli",
-  "version": "0.19.2",
+  "version": "0.20.0",
   "mcpName": "io.github.DrBaher/supstack",
   "description": "SupStack CLI — evidence-based supplement intelligence, as a CLI and MCP server.",
   "keywords": [
@@ -54,9 +54,9 @@
     "prepublishOnly": "npm run type-check && npm test"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.0",
     "commander": "^12.1.0",
-    "zod": "^4.3.6"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

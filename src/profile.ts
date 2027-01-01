@@ -296,6 +296,8 @@ export async function getProfileWithMeta(
 export interface ProfileClarificationMeta {
   conditionsNeedingClarification?: string[];
   conditionClarificationNote?: string;
+  /** Two of the caller's own medicines that must not be taken together, the server's text. */
+  medicineNotices?: string[];
 }
 
 /** The clarification lines a human reader sees, empty when there is nothing to clarify. */
@@ -352,9 +354,10 @@ export async function clearProfile(fetchImpl?: typeof fetch): Promise<void> {
 
 // ─── Option parsing ──────────────────────────────────────────────────────
 
+/** Splits at commas outside brackets: "MAOIs (phenelzine, selegiline)" is one entry, not two broken ones. */
 const csv = (v: string): string[] =>
   v
-    .split(',')
+    .split(/,(?![^()[\]]*[)\]])/)
     .map((s) => s.trim())
     .filter(Boolean);
 
@@ -552,13 +555,20 @@ function renderProfile(p: HealthProfile): void {
 export async function runProfileShow(asJson: boolean): Promise<void> {
   const { profile, meta } = await getProfileWithMeta();
   if (asJson) {
-    out(JSON.stringify({ profile, ...(clarificationLines(meta).length ? { meta } : {}) }, null, 2));
+    out(
+      JSON.stringify(
+        { profile, ...(clarificationLines(meta).length || meta.medicineNotices?.length ? { meta } : {}) },
+        null,
+        2,
+      ),
+    );
     return;
   }
   if (!profile) {
     out(dim('No profile set yet.') + ' Set one with `supstack profile set --age 30 --sex male --weight 75`.');
     return;
   }
+  for (const line of meta.medicineNotices ?? []) out(`⚠ ${line}`);
   renderProfile(profile);
   for (const line of clarificationLines(meta)) out(line);
 }
@@ -582,11 +592,12 @@ export async function runProfileSet(opts: Record<string, unknown>, asJson: boole
       JSON.stringify(
         {
           profile,
-          ...(clarificationLines(meta).length
+          ...(clarificationLines(meta).length || meta.medicineNotices?.length
             ? {
                 meta: {
                   conditionsNeedingClarification: meta.conditionsNeedingClarification,
                   conditionClarificationNote: meta.conditionClarificationNote,
+                  medicineNotices: meta.medicineNotices,
                 },
               }
             : {}),
@@ -598,6 +609,7 @@ export async function runProfileSet(opts: Record<string, unknown>, asJson: boole
     return;
   }
   out(dim('Profile updated.'));
+  for (const line of meta.medicineNotices ?? []) out(`⚠ ${line}`);
   renderProfile(profile);
   // Ruling 417 (E-38): her text, verbatim, for each stored combined answer.
   for (const line of clarificationLines(meta)) out(line);

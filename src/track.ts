@@ -1,4 +1,5 @@
 import { type MedicineMeta, medicineMetaOf, NotLoggedInError } from './cloud-stack';
+import { callerNoticeLines } from './cloud-stack';
 import { getToken } from './config';
 import { apiGetAuthed, apiPost } from './http';
 import { bold, cyan, dim, green, yellow } from './output';
@@ -146,9 +147,7 @@ export async function runTrackLog(
     for (const line of String(h.message).split('\n')) if (line.trim() !== '') out(`  ${yellow('⚠')} ${line}`);
   }
   // Rulings 197.3 and 197.2: about the caller's medicines, once.
-  for (const line of [r.coverageNotice, ...(r.medicineNotices ?? [])]) {
-    if (line) out(`  ${yellow('⚠')} ${line}`);
-  }
+  for (const line of callerNoticeLines(r)) out(`  ${yellow('⚠')} ${line}`);
 }
 
 /** `supstack track adherence [--days N]` */

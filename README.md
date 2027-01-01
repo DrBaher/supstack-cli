@@ -202,4 +202,6 @@ See [`CLAUDE.md`](./CLAUDE.md) for the capability pattern and how to add a comma
 
 ## License
 
-MIT
+The CLI and MCP server code is MIT.
+
+The SupStack data they retrieve is free for personal, research and non-commercial use. Using it in a commercial product, service or chatbot needs a licence, see [Terms of Service §8](https://supstack.me/terms).

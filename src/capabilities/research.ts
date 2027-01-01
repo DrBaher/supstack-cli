@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { defineCapability } from '../capability';
+import { checkFirstLines, ratingText, withoutConflictingRating } from '../check-first';
 import { apiGet } from '../http';
 import { bold, dim, yellow } from '../output';
 import {
@@ -14,10 +15,13 @@ const Detail = z.object({
   name: z.string(),
   slug: z.string(),
   shortDescription: z.string().nullish(),
+  /** Item 975-1: the safety sentence that belongs with this benefit. Declared so the parse keeps it. */
+  benefitWarning: z.string().optional(),
   evidence: z
     .object({
-      score: z.number().optional(),
-      level: z.string().optional(),
+      score: z.number().nullish(),
+      level: z.string().nullish(),
+      scored: z.boolean().optional(),
       totalStudies: z.number().optional(),
     })
     .optional(),
@@ -68,6 +72,8 @@ const Detail = z.object({
  */
 const Safety = z.object({
   overallRating: z.string().optional(),
+  checkFirst: z.array(z.string()).optional(),
+  safetyLabel: z.string().optional(),
   warnings: z.array(z.string()).optional(),
   /**
    * ⚠️ A DISCRIMINATED UNION, not a nullable field beside a flag.
@@ -90,6 +96,8 @@ const Safety = z.object({
           reviewState: z.literal('authored'),
           severity: z.string(),
           medication: z.string(),
+          /** The row this one is the advice for, by its `medication`. Carried because zod strips unknown keys. */
+          adviceFor: z.string().optional(),
           /** Ruling 539: the exact label the description is taken from. Carried because zod strips unknown keys. */
           source: z.object({ label: z.string(), url: z.string() }).optional(),
           description: z.string().optional(),
@@ -101,6 +109,8 @@ const Safety = z.object({
           reviewState: z.literal('reviewed'),
           severity: z.string(),
           medication: z.string(),
+          /** The row this one is the advice for, by its `medication`. Carried because zod strips unknown keys. */
+          adviceFor: z.string().optional(),
           /** Ruling 539: the exact label the description is taken from. Carried because zod strips unknown keys. */
           source: z.object({ label: z.string(), url: z.string() }).optional(),
           description: z.string().optional(),
@@ -112,6 +122,8 @@ const Safety = z.object({
           reviewState: z.literal('ungraded'),
           severity: z.null(),
           medication: z.string(),
+          /** The row this one is the advice for, by its `medication`. Carried because zod strips unknown keys. */
+          adviceFor: z.string().optional(),
           /** Ruling 539: the exact label the description is taken from. Carried because zod strips unknown keys. */
           source: z.object({ label: z.string(), url: z.string() }).optional(),
           description: z.string().optional(),
@@ -157,6 +169,8 @@ const Safety = z.object({
   // Ruling 469 O-021 (12 October 2026): the contraindication lines that are a
   // use or sourcing restriction, typed. Each line is also in contraindications.
   useRestrictions: z.array(z.object({ text: z.string(), type: z.string() })).optional(),
+  /** The emergency sentence and the line above the list, from the API. */
+  sideEffectsNote: z.string().optional(),
   sideEffects: z
     .array(
       z.object({
@@ -221,7 +235,8 @@ export const research = defineCapability({
     ]);
 
     const result: ResearchResult = { detail: Detail.parse(detailRes.data) };
-    if (safetyRes?.data?.safety) result.safety = Safety.parse(safetyRes.data.safety);
+    if (safetyRes?.data?.safety)
+      result.safety = withoutConflictingRating(Safety.parse(safetyRes.data.safety));
 
     if (protocol) {
       const p = await apiGet<{
@@ -252,11 +267,13 @@ export const research = defineCapability({
       const ev = r.detail.evidence;
       const evLine = ev
         ? dim(
-            `evidence ${ev.score !== undefined ? `${ev.score}/10` : '?'}${ev.level ? ` (${ev.level})` : ''}${ev.totalStudies ? ` · ${ev.totalStudies} studies` : ''}`,
+            `evidence ${ev.score === null || ev.scored === false ? 'not scored' : ev.score !== undefined ? `${ev.score}/10` : '?'}${ev.score !== null && ev.scored !== false && ev.level ? ` (${ev.level})` : ''}${ev.totalStudies ? ` · ${ev.totalStudies} studies` : ''}`,
           )
         : '';
       out.push(`${bold(r.detail.name)} ${dim(r.detail.slug)}`);
       if (evLine) out.push(evLine);
+      // Before the description, so a cut reply loses the benefit and not the advice (975-1).
+      if (r.detail.benefitWarning) out.push('', `${yellow('⚠')} ${r.detail.benefitWarning}`);
       if (r.detail.shortDescription) out.push('', r.detail.shortDescription);
       // Ruling 541: the explicit no-endorsed-dose statement leads, never a number.
       const dose = r.detail.dosage;
@@ -283,7 +300,13 @@ export const research = defineCapability({
       }
 
       if (r.safety) {
-        out.push('', `${bold('Safety')}  ${r.safety.overallRating ?? 'n/a'}`);
+        out.push(
+          '',
+          r.safety.checkFirst?.length
+            ? bold('Safety')
+            : `${bold('Safety')}  ${ratingText(r.safety.overallRating, r.safety.safetyLabel) ?? 'n/a'}`,
+          ...checkFirstLines(r.safety.checkFirst),
+        );
         // Ruling 272: the dose text with its own label, never "max safe".
         if (r.safety.doseLimit?.doseLimitText) {
           out.push(`  ${dim(`${r.safety.doseLimit.label}:`)} ${r.safety.doseLimit.doseLimitText}`);
@@ -305,7 +328,8 @@ export const research = defineCapability({
         // never as "mild" or "rare".
         const se = r.safety.sideEffects ?? [];
         if (se.length) {
-          out.push(dim(`  Side effects (${se.length}):`));
+          if (r.safety.sideEffectsNote) out.push(`  ${r.safety.sideEffectsNote}`);
+          out.push(dim(`  Side effects listed here (${se.length}):`));
           for (const s of se.slice(0, 5)) {
             out.push(
               `    ${s.effect} ${dim(`(${severityLabel(s.severity)}, ${frequencyLabel(s.frequency)})`)}`,
@@ -330,7 +354,9 @@ export const research = defineCapability({
            * fixture; the composition tests added before it asserted parsing and
            * machine output only, and never called this formatter.
            */
-          for (const d of di.slice(0, 5)) {
+          // A severe row says what to do (27 December 2026): every one is listed, with its text. The first five besides.
+          const shown = di.filter((d, i) => i < 5 || d.severity === 'severe');
+          for (const d of shown) {
             if (d.reviewState === 'ungraded') {
               // Ruling 254: a provisional grade is held, not published.
               out.push(
@@ -344,9 +370,10 @@ export const research = defineCapability({
               if (d.provisionalNote) out.push(dim(`      ${d.provisionalNote}`));
             } else {
               out.push(`    ${d.medication} — ${d.severity}`);
+              if (d.severity === 'severe' && d.description) out.push(`      ${d.description}`);
             }
           }
-          if (di.length > 5) out.push(dim(`    …and ${di.length - 5} more`));
+          if (di.length > shown.length) out.push(dim(`    …and ${di.length - shown.length} more`));
         }
       }
 
