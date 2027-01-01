@@ -104,6 +104,14 @@ describe('rate capability', () => {
     expect(text).toContain('Graded against the goals you gave');
   });
 
+  it('prints the score alone when the API withholds the letter', () => {
+    const held = { ...GRADE.data, letterWithheld: true };
+    const text = rate.format.text(held as never);
+    expect(text).toContain('Goal coverage:');
+    expect(text).toContain('81/100');
+    expect(text).not.toMatch(/Stack grade|strong match/i);
+  });
+
   it('flags inferred goals and tells the user they can specify their own', () => {
     const inferred = {
       ...GRADE.data,

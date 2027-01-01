@@ -690,7 +690,14 @@ export interface QuestionDoc {
    */
   optional?: boolean;
   unit?: string;
-  scale?: { min: number; max: number; lowLabel?: string; highLabel?: string };
+  scale?: {
+    min: number;
+    max: number;
+    lowLabel?: string;
+    highLabel?: string;
+    midLabel?: string;
+    optOut?: { value: string; label: string };
+  };
   range?: { min: number; max: number };
   options?: { value: string; label: string }[];
   /** A safety question accepts "not-sure" as an answer (owner decision 2026-10-05). Set by the server. */
@@ -789,6 +796,8 @@ interface CreatedExperiment {
     risks: string[];
     uncheckedAxes?: string[];
   } | null;
+  /** What the site says about this product and the user's medicines. */
+  medicineWarnings?: string[];
   id: string;
   supplement: { slug: string; name: string };
   goal: { id: string; name: string };
@@ -889,7 +898,8 @@ export function parseAnswers(kvs: string[]): Record<string, string> {
 export function questionHint(q: QuestionDoc): string {
   const notSure =
     q.notSureAllowed ?? (isRequiredSafetyQuestion(q) && q.type !== 'text' && !NO_GENERIC_NOT_SURE.has(q.id));
-  if (q.type === 'scale' && q.scale) return dim(` [${q.scale.min}–${q.scale.max}]`);
+  if (q.type === 'scale' && q.scale)
+    return dim(` [${q.scale.min}–${q.scale.max}${q.scale.optOut ? ` | ${q.scale.optOut.value}` : ''}]`);
   if (q.type === 'number' && q.range)
     return dim(` [${q.range.min}–${q.range.max}${q.unit ? ` ${q.unit}` : ''}]`);
   if (q.type === 'yesno') return dim(notSure ? ` [yes | no | ${NOT_SURE}]` : ' [yes | no]');
@@ -1088,6 +1098,7 @@ export async function runExperimentStart(
   out(`  ${dim(shortId(e.id))} · ${statusBadge(e.status)} · 0/${e.progress.expected} check-ins`);
   if (e.nextCheckInDate) out(dim(`  First check-in: ${date(e.nextCheckInDate)}`));
   printSafetyScreen(e.safety);
+  for (const w of e.medicineWarnings ?? []) out(yellow(`  ${w}`));
 }
 
 // ─── Report a symptom or safety concern (pharmacist ruling 601) ─────────

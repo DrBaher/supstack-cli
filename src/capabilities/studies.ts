@@ -32,6 +32,10 @@ const Study = z.object({
   retracted: z.boolean().optional(),
   /** Retraction / expression-of-concern notice, null when clean. */
   retractionNotice: z.string().nullish(),
+  /** doi.org link to the notice itself, null when Retraction Watch records no notice DOI. */
+  retractionNoticeUrl: z.string().nullish(),
+  /** Which kind of notice: 'retraction' or 'expression_of_concern', null when clean. Older API responses omit it. */
+  retractionNoticeType: z.enum(['retraction', 'expression_of_concern']).nullish(),
 });
 
 const StudiesResponse = z.object({
@@ -102,7 +106,9 @@ export const studies = defineCapability({
             : s.retractionNotice
               ? `${red('EXPRESSION OF CONCERN')} `
               : '';
-          const notice = s.retractionNotice ? `\n  ${red(s.retractionNotice)}` : '';
+          const notice = s.retractionNotice
+            ? `\n  ${red(s.retractionNotice)}${s.retractionNoticeUrl ? `\n  ${dim(s.retractionNoticeUrl)}` : ''}`
+            : '';
           return `${marker}${bold(s.title)}\n  ${dim(cite)}${tags ? `  [${tags}]` : ''}${notice}`;
         })
         .join('\n');

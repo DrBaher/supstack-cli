@@ -6,6 +6,7 @@ import {
   getCloudStack,
   getCloudStackWithWarnings,
   type MedicineMeta,
+  callerNoticeLines,
   medicineMetaOf,
   putCloudStackWithMeta,
   type StackPutItem,
@@ -98,7 +99,7 @@ export const stack = defineCapability({
   mcp: {
     toolName: 'supstack_stack',
     description:
-      'Manage the user\'s supplement stack. Local: action="list" returns the local stack (slugs + any dosage/timing/brand); "add"/"remove" with a slug edit it — `add` also accepts dose, timing, and brand. Cloud (requires the user to be logged in): "pull" overwrites the local stack from their account, "push" overwrites their account from local, "sync" merges both (union) and saves to both — all preserving per-supplement dosage/timing/brand. Slugs are SupStack supplement ids (e.g. magnesium). Cloud results can carry `warnings` per supplement and, once for the whole stack, `coverageNotice` and `medicineNotices` about the user\'s medicines: relay them.',
+      'Manage the user\'s supplement stack. Local: action="list" returns the local stack (slugs + any dosage/timing/brand); "add"/"remove" with a slug edit it — `add` also accepts dose, timing, and brand. Cloud (requires the user to be logged in): "pull" overwrites the local stack from their account, "push" overwrites their account from local, "sync" merges both (union) and saves to both — all preserving per-supplement dosage/timing/brand. Slugs are SupStack supplement ids (e.g. magnesium). Cloud results can carry `warnings` per supplement and, once for the whole stack, `coverageNotice` and `medicineNotices` about the user\'s medicines, and `unrecognisedConditionsNote` about conditions nothing checks: relay them.',
     mutates: true,
   },
   handler: async (input): Promise<StackResult> => {
@@ -221,8 +222,7 @@ export const stack = defineCapability({
 
       // Rulings 197.3 and 197.2: about the caller's medicines, so printed once
       // under the list, never once per supplement.
-      const medicineLines = [r.coverageNotice, ...(r.medicineNotices ?? [])]
-        .filter((line): line is string => Boolean(line))
+      const medicineLines = callerNoticeLines(r)
         .map((line) => `  ${yellow('⚠')} ${line}`)
         .join('\n');
 

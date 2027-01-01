@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { defineCapability } from '../capability';
+import { checkFirstLines, ratingText, withoutConflictingRating } from '../check-first';
 import { apiGet } from '../http';
 import { bold, cyan, dim } from '../output';
 
@@ -15,10 +16,12 @@ const CompareResponse = z.object({
       z.object({
         slug: z.string(),
         name: z.string(),
+        benefitWarning: z.string().optional(), // item 975-1
         evidence: z
           .object({
-            score: z.number().optional(),
-            level: z.string().optional(),
+            score: z.number().nullish(),
+            level: z.string().nullish(),
+            scored: z.boolean().optional(),
             totalStudies: z.number().optional(),
           })
           .optional(),
@@ -37,12 +40,15 @@ const CompareResponse = z.object({
         safety: z
           .object({
             overallRating: z.string().optional(),
+            checkFirst: z.array(z.string()).optional(),
+            safetyLabel: z.string().optional(),
             contraindications: z.array(z.string()).optional(),
             warnings: z.array(z.string()).optional(),
             pregnancyCategory: z.string().nullish(),
             pregnancyRecommendation: z.string().nullish(),
             lactationCategory: z.string().nullish(),
           })
+          .transform(withoutConflictingRating)
           .optional(),
       }),
     ),
@@ -81,15 +87,18 @@ export const compare = defineCapability({
     text: (d): string => {
       const rows = d.supplements.map((s) => {
         const m: string[] = [];
-        if (s.evidence?.score !== undefined) {
+        if (s.evidence?.score === null || s.evidence?.scored === false) m.push('evidence not scored');
+        else if (s.evidence?.score !== undefined) {
           m.push(`evidence ${s.evidence.score}/10${s.evidence.level ? ` (${s.evidence.level})` : ''}`);
         }
         if (s.evidence?.totalStudies !== undefined) m.push(`${s.evidence.totalStudies} studies`);
-        if (s.safety?.overallRating) m.push(`safety: ${s.safety.overallRating}`);
+        const rating = ratingText(s.safety?.overallRating, s.safety?.safetyLabel);
+        if (rating) m.push(`safety: ${rating}`);
         // A one-word rating is not a comparison of safety. The contraindication
         // and the pregnancy line are what distinguish two supplements for a
         // reader who has a reason to care.
-        const notes: string[] = [];
+        const notes: string[] = checkFirstLines(s.safety?.checkFirst);
+        if (s.benefitWarning) notes.unshift(`  ⚠ ${s.benefitWarning}`);
         for (const c of s.safety?.contraindications ?? []) notes.push(`  ⛔ ${c}`);
         if (s.safety?.pregnancyRecommendation) {
           notes.push(`  ⚠ Pregnancy: ${s.safety.pregnancyRecommendation}`);

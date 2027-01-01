@@ -135,7 +135,7 @@ export const AUTHED_TOOLS: AuthedTool[] = [
   tool({
     name: 'supstack_recommend',
     description:
-      "Personalized supplement recommendations computed from the signed-in user's saved goals and cloud stack, each with a composite score, evidence, the best-matching goal, and any safety warnings. When `meta.teenNotice` is set, relay it: the user is under 18 and most entries were withheld because they are not assessed for that age. When `meta.coverageNotice` or `meta.medicineNotices` is set, relay each once: they are about the user's medicines (a medicine we could not check, or a precaution about the medicine itself), not about any one recommendation. When `meta.heldForRegimen` has entries, relay each `notice` with its `url`: the entry (red yeast rice or vitamin E) is held back until the user records a product's dose and form in their profile, and it never means they should start, stop or change anything." +
+      "Personalized supplement recommendations computed from the signed-in user's saved goals and cloud stack, each with a composite score, evidence, the best-matching goal, and any safety warnings. Where a warning has `grade`, that is its full grade: show it, because `severity` stops at moderate. When `meta.teenNotice` is set, relay it: the user is under 18 and most entries were withheld because they are not assessed for that age. When `meta.coverageNotice` or `meta.medicineNotices` is set, relay each once: they are about the user's medicines (a medicine we could not check, or a precaution about the medicine itself), not about any one recommendation. When `meta.heldForRegimen` has entries, relay each `notice` with its `url`: the entry (red yeast rice or vitamin E) is held back until the user records a product's dose and form in their profile, and it never means they should start, stop or change anything." +
       REQUIRES_LOGIN,
     schema: z.object({ limit: z.number().int().min(1).max(50).default(10) }),
     handler: (input) => getRecommendations(input.limit),
@@ -143,19 +143,23 @@ export const AUTHED_TOOLS: AuthedTool[] = [
   tool({
     name: 'supstack_profile_get',
     description:
-      "Read the signed-in user's health profile (age, biological sex, weight, conditions, medications, goals, lifestyle). Returns null if no profile has been set. If it returns conditionClarificationNote, show it to the user word for word." +
+      "Read the signed-in user's health profile (age, biological sex, weight, conditions, medications, goals, lifestyle). Returns null if no profile has been set. If it returns conditionClarificationNote, show it to the user word for word. If it returns medicineNotices, tell the user each one first, word for word." +
       REQUIRES_LOGIN,
     schema: z.object({}),
     // Ruling 417 (E-38): the server's clarification report rides on the result.
     handler: async () => {
       const { profile, meta } = await getProfileWithMeta();
+      const medicines = meta.medicineNotices?.length ? { medicineNotices: meta.medicineNotices } : {};
       return profile && meta.conditionsNeedingClarification?.length
         ? {
+            ...medicines,
             ...profile,
             conditionsNeedingClarification: meta.conditionsNeedingClarification,
             conditionClarificationNote: meta.conditionClarificationNote,
           }
-        : profile;
+        : profile
+          ? { ...medicines, ...profile }
+          : profile;
     },
   }),
   tool({
@@ -311,13 +315,16 @@ export const AUTHED_TOOLS: AuthedTool[] = [
         ? { ...input, doseFormRecords: withReviewFingerprints(input.doseFormRecords) }
         : input;
       const { profile, meta } = await setProfileWithMeta(patch);
-      // Ruling 417 (E-38): the clarification report rides on the result too.
-      const clarification = meta.conditionsNeedingClarification?.length
-        ? {
-            conditionsNeedingClarification: meta.conditionsNeedingClarification,
-            conditionClarificationNote: meta.conditionClarificationNote,
-          }
-        : {};
+      // Ruling 417 (E-38): the clarification report rides on the result too, and the medicine notices beside it.
+      const clarification = {
+        ...(meta.medicineNotices?.length ? { medicineNotices: meta.medicineNotices } : {}),
+        ...(meta.conditionsNeedingClarification?.length
+          ? {
+              conditionsNeedingClarification: meta.conditionsNeedingClarification,
+              conditionClarificationNote: meta.conditionClarificationNote,
+            }
+          : {}),
+      };
       return meta.unrecognisedConditions?.length
         ? {
             ...profile,

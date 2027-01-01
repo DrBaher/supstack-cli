@@ -33,9 +33,10 @@
         ],
         "useRestrictions": [],
         "warnings": [
-          "Can cause severe allergic reactions",
+          "Bee pollen can cause a serious allergic reaction. If you have a pollen allergy, ask a clinician before use. Do not rely on an antihistamine to prevent anaphylaxis.",
           "Avoid bee pollen if you have previously reacted to it or have a pollen allergy. Do not try a small amount at home to test for allergy. After a suspected reaction, avoid the product pending clinical assessment. A confirmed serious product reaction prevents app-supported restart."
         ],
+        "sideEffectsNote": "Trouble breathing, swelling of the lips, tongue or throat, chest pain, collapse, a seizure, stroke-like signs, new marked confusion or heavy bleeding that will not stop: call emergency services now, your local emergency number, 112 in the EU. These are side effects that have been reported. The list may not be complete. If something new worries you, ask a doctor or pharmacist.",
         "sideEffects": [
           {
             "effect": "Allergic reaction",
@@ -71,7 +72,7 @@
         "populationSafety": {
           "pregnancy": "block",
           "pregnancyEvidence": "insufficient",
-          "nursing": "block",
+          "nursing": "warn",
           "minors": "unknown",
           "olderAdults": "unknown",
           "smoking": "unknown",
@@ -142,7 +143,7 @@
         "Severe asthma"
       ],
       "warnings": [
-        "Can cause severe allergic reactions",
+        "Bee pollen can cause a serious allergic reaction. If you have a pollen allergy, ask a clinician before use. Do not rely on an antihistamine to prevent anaphylaxis.",
         "Avoid bee pollen if you have previously reacted to it or have a pollen allergy. Do not try a small amount at home to test for allergy. After a suspected reaction, avoid the product pending clinical assessment. A confirmed serious product reaction prevents app-supported restart."
       ],
       "overallSafetyRating": "moderate"
@@ -183,10 +184,13 @@
           ],
           "useRestrictions": [],
           "warnings": [
-            "Increases bleeding risk. Before surgery, tell the surgical team you take it and follow its plan for stopping and restarting",
+            "May increase bleeding risk. Before surgery, tell the surgical team you take it and follow its plan for stopping and restarting",
             "Effects in healthy young adults are modest",
-            "Only use standardized extracts, not raw leaves"
+            "Only use standardized extracts, not raw leaves",
+            "In a small trial in people aged 85 or older, researchers reported six strokes and one mini-stroke (TIA) with ginkgo and none with placebo. A much larger trial in people aged 75 or older found no clear difference in strokes overall. If you are 85 or older or have had a stroke or TIA, ask your doctor before taking ginkgo.",
+            "Ask your anticoagulation team or pharmacist before combining ginkgo with a blood thinner or anti-inflammatory painkiller."
           ],
+          "sideEffectsNote": "Trouble breathing, swelling of the lips, tongue or throat, chest pain, collapse, a seizure, stroke-like signs, new marked confusion or heavy bleeding that will not stop: call emergency services now, your local emergency number, 112 in the EU. These are side effects that have been reported. The list may not be complete. If something new worries you, ask a doctor or pharmacist.",
           "sideEffects": [
             {
               "effect": "Headache",
@@ -214,7 +218,7 @@
           "drugInteractions": [
             {
               "medication": "Blood thinners (Warfarin, Aspirin)",
-              "description": "Increases bleeding risk",
+              "description": "May increase bleeding risk",
               "reviewState": "authored",
               "severity": "severe",
               "reviewStatus": "graded"
@@ -231,6 +235,29 @@
               "description": "Possible increased bleeding risk",
               "reviewState": "authored",
               "severity": "mild",
+              "reviewStatus": "graded"
+            },
+            {
+              "medication": "clopidogrel",
+              "description": "Possible increased bleeding risk and prolonged bleeding time. Avoid adding ginkgo to clopidogrel without prescriber review. If you already take both, contact your prescriber and report unusual bleeding. Do not stop clopidogrel yourself.",
+              "reviewState": "authored",
+              "severity": "severe",
+              "reviewStatus": "graded"
+            },
+            {
+              "medication": "Warfarin",
+              "description": "Discuss ginkgo with your anticoagulation team before combining it with warfarin. Bleeding risk may increase, the team can decide whether to avoid it and whether additional INR checks are needed.",
+              "adviceFor": "Blood thinners (Warfarin, Aspirin)",
+              "reviewState": "authored",
+              "severity": "severe",
+              "reviewStatus": "graded"
+            },
+            {
+              "medication": "Aspirin",
+              "description": "Do not self-start ginkgo alongside aspirin without a clinician reviewing the combination. Tell the surgical and anaesthetic team the exact ginkgo product, dose and last dose well before an operation, and follow their stopping and restarting plan. For preparations matching the EMA Ginkgo folium monograph, it advises stopping as a precaution 3–4 days before surgery. The team must confirm the plan for your procedure. Do not stop prescribed aspirin yourself.",
+              "adviceFor": "Blood thinners (Warfarin, Aspirin)",
+              "reviewState": "authored",
+              "severity": "severe",
               "reviewStatus": "graded"
             }
           ],
@@ -288,7 +315,7 @@
         "drugInteractions": [
           {
             "medication": "Blood thinners (Warfarin, Aspirin)",
-            "description": "Increases bleeding risk",
+            "description": "May increase bleeding risk",
             "reviewState": "authored",
             "severity": "severe",
             "reviewStatus": "graded",
@@ -301,9 +328,11 @@
           "Scheduled Surgery (contraindicated)"
         ],
         "warnings": [
-          "Increases bleeding risk. Before surgery, tell the surgical team you take it and follow its plan for stopping and restarting",
+          "May increase bleeding risk. Before surgery, tell the surgical team you take it and follow its plan for stopping and restarting",
           "Effects in healthy young adults are modest",
-          "Only use standardized extracts, not raw leaves"
+          "Only use standardized extracts, not raw leaves",
+          "In a small trial in people aged 85 or older, researchers reported six strokes and one mini-stroke (TIA) with ginkgo and none with placebo. A much larger trial in people aged 75 or older found no clear difference in strokes overall. If you are 85 or older or have had a stroke or TIA, ask your doctor before taking ginkgo.",
+          "Ask your anticoagulation team or pharmacist before combining ginkgo with a blood thinner or anti-inflammatory painkiller."
         ],
         "overallSafetyRating": "moderate"
       }

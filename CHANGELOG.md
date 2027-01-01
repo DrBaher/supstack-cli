@@ -6,6 +6,113 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.20.0] (January 2027): medicine advice for a pair, retraction notice links, no rating beside a conflicting warning
+
+Safety wording ruled by the pharmacist since 0.19.2, and the API fields the CLI
+and the MCP server now show. One thing changes in how commands are called: a
+flag that takes one value, such as `--medication`, is refused when it is given
+twice with different values (see Changed).
+Upgrade with `npm i -g @supstack/cli@latest` or `brew upgrade supstack`.
+
+### Added
+
+- **The medicine advice for a pair.** `supstack interactions --medication`
+  prints the rows of the curated medicine table for a supplement and a
+  medicine, with the grade where the row has one, the sentence to read first,
+  the description, the recommendation and a route question where the medicine
+  comes in more than one form. A row with no grade says "not graded", a row
+  whose grade is not validated says so. For 373 of 844 table pairs
+  (magnesium with levothyroxine) this was the only place with a row, and the
+  command printed "not assessed" for them. The rows are also in `--json` and
+  over MCP as `medicationWarnings`, each marked as `pair` or `enzyme` in
+  `basis`.
+- **"SupStack does not recommend this supplement to someone who takes this
+  medicine."** `supstack interactions --medication` prints this line when the
+  API sends `withheld`, the case where the site keeps a supplement from
+  somebody on that medicine (no recommendation, no experiment). A reply
+  without `withheld` is not a clearance, and the CLI says nothing about it.
+- **A link to the retraction notice.** `supstack studies` prints the doi.org
+  link of the notice beneath a retraction notice when the API has one. The
+  notice kind (`retraction` or `expression_of_concern`) is in `--json` and over
+  MCP as `retractionNoticeType`. An older API that omits both fields still
+  works.
+- **Medicine warnings when an experiment starts.** `supstack experiments start`
+  prints the warnings the site shows about the product and your medicines,
+  below the safety screen.
+- **Your own medicines that must not be taken together.** `supstack profile`
+  and the profile tools of the MCP server show the server's notice about two
+  of your saved medicines.
+- **Medicines passed to `supstack rate`.** A medicine among the supplements is
+  named as a medicine, with its warnings above the grade, and is no longer
+  listed as "Skipped unknown".
+- **Conditions nothing checks are named.** The cloud stack commands and
+  `track` print which of your saved conditions no check reads, with the
+  server's sentence about them.
+- **"Does not apply" in a check-in.** `supstack experiments` shows the answer
+  a scale question accepts besides a number, where the server offers one.
+- **Licence terms in the README.** The CLI and MCP server code is MIT. The
+  SupStack data they retrieve is free for personal, research and
+  non-commercial use, and commercial use needs a licence (Terms of Service
+  section 8).
+
+### Changed
+
+- **No "high" safety rating beside a warning that conflicts with it.** For
+  creatine, nicotinamide riboside, spearmint and vitamin D3 the API now sends
+  `checkFirst`, the sentence to read first. Every command shows that sentence
+  and leaves the rating word out, also in `--json` and over MCP. This covers
+  `search`, `compare`, `research`, `export`, `interactions` and `recommend`.
+  `compare` prints the API's note when there is no safety winner, never "tied".
+- **A refusal because of a medicine lists every medicine.** When starting or
+  restarting an experiment is refused because of a medicine, the CLI prints
+  every paragraph the server sends, in the order it sends them: the reason,
+  the note that a restart counts as a start, and the advice for each blocking
+  medicine.
+- **A repeated flag no longer loses a value.** Until now the last one won
+  without a word. `--medication`, `--supplement`, `--route` and
+  `--formulation` given twice with different values are refused, with the
+  advice to run the command once for each. The list flags `--medications`,
+  `--conditions`, `--goals` and `--current-supplements` add up. A script that
+  repeats a single-value flag needs a change.
+- **Updated packages.** `@modelcontextprotocol/sdk` 1.32 and `zod` 4.6, among
+  others.
+- **"No severity grade" instead of "awaiting review" where nothing is awaited.**
+  `supstack recommend` labels an ungraded row with the review status
+  `product-precaution`, `assessment-note` or `uncertain-significance` as "no
+  severity grade". A held grade, or an older API without `reviewStatus`, keeps
+  "not graded, awaiting review".
+- **Product precautions and bleeding wording from the API.** Eight
+  product-precaution pairs now arrive as one ungraded notice, tamoxifen-only
+  rows no longer reach aromatase inhibitors, and the bleeding line reads "May
+  increase bleeding risk". Enzyme warnings the site shows now reach the
+  `interactions` answer, so a pair the site warns about no longer comes back
+  with nothing.
+
+### Fixed
+
+- **One sentence, one grade.** `supstack interactions --medication` printed the same sentence as "severe" and as "critical" for a few
+  critical pairs. It is printed once, as critical. The JSON output keeps both fields.
+- **"Not assessed" no longer comes with a wrong reason.** `supstack interactions --medication` printed "medication not recognised"
+  for every medicine that was not assessed, also for one we know and do not cover (bisoprolol). It now prints "not assessed", and
+  the API's notice below names the medicine and says why.
+- **Notices about a pair are printed.** `supstack interactions a b`, with and without `--pathway`, prints the API's
+  `coverageNotice` and `medicineNotices` below the result. In `--json` and over MCP they are in `notices`.
+- **`supstack recommend` says when an interaction is major or critical.** It prints the API's new `grade` before the warning. Until
+  now a major interaction looked like a moderate one. With an API that does not send `grade`, nothing changes.
+- **A safety sentence that belongs with a benefit is printed.** `search`, `research`, `compare`, `export` and `rate`, and their
+  MCP tools, print the API's `benefitWarning` (today kava's liver sentence). They dropped it before.
+- **A critical or major pair says what to do.** `supstack interactions --pathway` prints the pair's advice, `supstack research`
+  prints the text of every severe medicine row (also beyond the first five), and `supstack recommend` no longer hides a warning
+  that names an emergency.
+- **A failed read never empties your stack.** `stack pull`, `push` and `sync` stop with "Could not read your stack, so nothing was
+  changed" when the server's answer is not a stack.
+- **A medicine group with commas in brackets stays one entry** in your profile: "Blood thinners (warfarin, apixaban)" was cut in two.
+- **Advice rows keep their link.** A medicine row that is the advice for another row carries `adviceFor` in the JSON output and over
+  MCP. Two rows can have the same medicine name, both are listed.
+- **No letter grade beside a critical pair.** `supstack rate` prints the goal coverage score alone when the API sends
+  `letterWithheld`.
+- Unscored supplements: the CLI prints "not scored" for `scored: false` (and for `score: null`). The API now leaves `score` and `level` out for them. Releases up to 0.19.2 rejected the `null` it sent before, so their filtered `search` failed on an unscored result. They work again, with no evidence figure shown (`research` prints "evidence ?").
+
 ## [0.19.2] (15 November 2026): evidence notes, start and check-in states
 
 Safety wording ruled by the pharmacist since 0.19.1. Nothing changes in how

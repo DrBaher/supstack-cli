@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { defineCapability } from '../capability';
+import { checkFirstLines, ratingText, withoutConflictingRating } from '../check-first';
 import { apiGet } from '../http';
 import { bold, dim, green, red, yellow } from '../output';
 
@@ -30,6 +31,8 @@ const PairRowBase = z.object({
   description: z.string(),
   combinedBenefit: z.string().optional(),
   recommendation: z.string().optional(),
+  /** What a critical row opens with, from the API. */
+  criticalNote: z.string().optional(),
 });
 
 /**
@@ -56,15 +59,38 @@ const PairRow = z.union([
   }),
 ]);
 
+const PairMeta = z
+  .object({ coverageNotice: z.string().optional(), medicineNotices: z.array(z.string()).optional() })
+  .optional();
+
 const StandardResponse = z.object({
   data: z.object({
-    supplements: z.array(z.object({ id: z.string(), name: z.string(), safetyRating: z.string().optional() })),
+    supplements: z.array(
+      z
+        .object({
+          id: z.string(),
+          name: z.string(),
+          safetyRating: z.string().optional(),
+          checkFirst: z.array(z.string()).optional(),
+          safetyLabel: z.string().optional(),
+        })
+        .transform(withoutConflictingRating),
+    ),
     supplementInteractions: z.array(PairRow),
     sharedDrugConcerns: z
       .array(z.object({ medication: z.string(), supplements: z.array(z.string()), concern: z.string() }))
       .default([]),
   }),
+  meta: PairMeta,
 });
+
+/** The API's sentences about these products, printed below the result. An older API sends neither. */
+const pairNotices = (meta: z.infer<typeof PairMeta>): { notices?: string[] } => {
+  const notices = [meta?.coverageNotice, ...(meta?.medicineNotices ?? [])].filter((n): n is string =>
+    Boolean(n),
+  );
+  return notices.length ? { notices } : {};
+};
 
 // ─── Pathway mode (?supplements=a,b&pathway=true) — pair only ─────────────────
 const PathwayResponse = z.object({
@@ -87,6 +113,8 @@ const PathwayResponse = z.object({
       score: z.number().optional(),
       confidence: z.number().optional(),
       explanation: z.string().optional(),
+      /** What to do about a critical or major pair, the site's own text. */
+      advice: z.string().optional(),
       /** Ruling 152: the entry caution deciding the verdict has a provisional grade. */
       provisionalGrade: z.literal(true).optional(),
       /** Ruling 254: explicit review status, and for a non-graded pair its note. */
@@ -108,100 +136,135 @@ const PathwayResponse = z.object({
         .default([]),
     }),
   }),
+  meta: PairMeta,
 });
 
 // ─── Medication mode (?supplement=a&medication=drug) — per-supplement drug check ──
 const DrugResponse = z.object({
-  data: z.object({
-    supplement: z.object({ id: z.string(), name: z.string(), slug: z.string() }),
-    /**
-     * ⚠️ A DISCRIMINATED UNION. A nullable severity beside an independent
-     * discriminator still PARSES `{ reviewState: 'reviewed', severity: null }`
-     * — the 2026-09-04 recheck proved it with a runtime probe. Owner ruling
-     * R-005-02 asks for the contradiction to be unrepresentable at every layer;
-     * `discriminatedUnion` is zod's version of that.
-     */
-    drugInteractions: z.array(
-      z.discriminatedUnion('reviewState', [
-        /**
-         * ⚠️ `authored` IS THE GRADED ARM THE API ACTUALLY SENDS. Since
-         * 2026-09-08 every graded row is `authored` (editorial, never signed by
-         * a clinician) and none is `reviewed`, so a union of `reviewed |
-         * ungraded` threw on every graded drug interaction (1 October 2026
-         * audit). Both publish their grade.
-         */
-        z.object({
-          reviewState: z.literal('authored'),
-          severity: z.string(),
-          medication: z.string(),
-          /** Ruling 539: the exact label the description is taken from. Carried because zod strips unknown keys. */
-          source: z.object({ label: z.string(), url: z.string() }).optional(),
-          description: z.string(),
-          matchedVia: z.enum(['exact', 'alias', 'component', 'example', 'class']).optional(),
+  data: z
+    .object({
+      supplement: z.object({ id: z.string(), name: z.string(), slug: z.string() }),
+      /**
+       * ⚠️ A DISCRIMINATED UNION. A nullable severity beside an independent
+       * discriminator still PARSES `{ reviewState: 'reviewed', severity: null }`
+       * — the 2026-09-04 recheck proved it with a runtime probe. Owner ruling
+       * R-005-02 asks for the contradiction to be unrepresentable at every layer;
+       * `discriminatedUnion` is zod's version of that.
+       */
+      drugInteractions: z.array(
+        z.discriminatedUnion('reviewState', [
           /**
-           * Owner ruling 192.2: the forms of the medication this row applies to,
-           * and, when the caller has not said which form it takes, the question
-           * that replaces the row's tablet advice. Carried because zod strips
-           * unknown keys, and a dropped question would print nothing to answer.
+           * ⚠️ `authored` IS THE GRADED ARM THE API ACTUALLY SENDS. Since
+           * 2026-09-08 every graded row is `authored` (editorial, never signed by
+           * a clinician) and none is `reviewed`, so a union of `reviewed |
+           * ungraded` threw on every graded drug interaction (1 October 2026
+           * audit). Both publish their grade.
            */
-          routes: z.array(z.string()).optional(),
-          routeClarification: z.string().optional(),
-          /**
-           * Pharmacist ruling 152: the grade is provisional, pending clinical
-           * review. Carried because zod strips unknown keys, and a dropped
-           * marker would print the grade as settled.
-           */
-          gradeConfidence: z.literal('provisional').optional(),
-          provisionalNote: z.string().optional(),
-        }),
-        z.object({
-          reviewState: z.literal('reviewed'),
-          severity: z.string(),
-          medication: z.string(),
-          /** Ruling 539: the exact label the description is taken from. Carried because zod strips unknown keys. */
-          source: z.object({ label: z.string(), url: z.string() }).optional(),
-          description: z.string(),
-          matchedVia: z.enum(['exact', 'alias', 'component', 'example', 'class']).optional(),
-          /**
-           * Owner ruling 192.2: the forms of the medication this row applies to,
-           * and, when the caller has not said which form it takes, the question
-           * that replaces the row's tablet advice. Carried because zod strips
-           * unknown keys, and a dropped question would print nothing to answer.
-           */
-          routes: z.array(z.string()).optional(),
-          routeClarification: z.string().optional(),
-          /**
-           * Pharmacist ruling 152: the grade is provisional, pending clinical
-           * review. Carried because zod strips unknown keys, and a dropped
-           * marker would print the grade as settled.
-           */
-          gradeConfidence: z.literal('provisional').optional(),
-          provisionalNote: z.string().optional(),
-        }),
-        z.object({
-          reviewState: z.literal('ungraded'),
-          severity: z.null(),
-          medication: z.string(),
-          /** Ruling 539: the exact label the description is taken from. Carried because zod strips unknown keys. */
-          source: z.object({ label: z.string(), url: z.string() }).optional(),
-          description: z.string(),
-          ungradedNote: z.string().optional(),
-          /** Ruling 254: why no grade is published (`provisional`, `class-term`, `label-note` ...). */
-          reviewStatus: z.string().optional(),
-          matchedVia: z.enum(['exact', 'alias', 'component', 'example', 'class']).optional(),
-          /**
-           * Owner ruling 192.2: the forms of the medication this row applies to,
-           * and, when the caller has not said which form it takes, the question
-           * that replaces the row's tablet advice. Carried because zod strips
-           * unknown keys, and a dropped question would print nothing to answer.
-           */
-          routes: z.array(z.string()).optional(),
-          routeClarification: z.string().optional(),
-        }),
-      ]),
-    ),
-    overallSafetyRating: z.string().optional(),
-  }),
+          z.object({
+            reviewState: z.literal('authored'),
+            severity: z.string(),
+            medication: z.string(),
+            /** The row this one is the advice for, by its `medication`. Carried because zod strips unknown keys. */
+            adviceFor: z.string().optional(),
+            /** Ruling 539: the exact label the description is taken from. Carried because zod strips unknown keys. */
+            source: z.object({ label: z.string(), url: z.string() }).optional(),
+            description: z.string(),
+            matchedVia: z.enum(['exact', 'alias', 'component', 'example', 'class']).optional(),
+            /**
+             * Owner ruling 192.2: the forms of the medication this row applies to,
+             * and, when the caller has not said which form it takes, the question
+             * that replaces the row's tablet advice. Carried because zod strips
+             * unknown keys, and a dropped question would print nothing to answer.
+             */
+            routes: z.array(z.string()).optional(),
+            routeClarification: z.string().optional(),
+            /**
+             * Pharmacist ruling 152: the grade is provisional, pending clinical
+             * review. Carried because zod strips unknown keys, and a dropped
+             * marker would print the grade as settled.
+             */
+            gradeConfidence: z.literal('provisional').optional(),
+            provisionalNote: z.string().optional(),
+            criticalNote: z.string().optional(),
+          }),
+          z.object({
+            reviewState: z.literal('reviewed'),
+            severity: z.string(),
+            medication: z.string(),
+            /** The row this one is the advice for, by its `medication`. Carried because zod strips unknown keys. */
+            adviceFor: z.string().optional(),
+            /** Ruling 539: the exact label the description is taken from. Carried because zod strips unknown keys. */
+            source: z.object({ label: z.string(), url: z.string() }).optional(),
+            description: z.string(),
+            matchedVia: z.enum(['exact', 'alias', 'component', 'example', 'class']).optional(),
+            /**
+             * Owner ruling 192.2: the forms of the medication this row applies to,
+             * and, when the caller has not said which form it takes, the question
+             * that replaces the row's tablet advice. Carried because zod strips
+             * unknown keys, and a dropped question would print nothing to answer.
+             */
+            routes: z.array(z.string()).optional(),
+            routeClarification: z.string().optional(),
+            /**
+             * Pharmacist ruling 152: the grade is provisional, pending clinical
+             * review. Carried because zod strips unknown keys, and a dropped
+             * marker would print the grade as settled.
+             */
+            gradeConfidence: z.literal('provisional').optional(),
+            provisionalNote: z.string().optional(),
+            criticalNote: z.string().optional(),
+          }),
+          z.object({
+            reviewState: z.literal('ungraded'),
+            severity: z.null(),
+            medication: z.string(),
+            /** The row this one is the advice for, by its `medication`. Carried because zod strips unknown keys. */
+            adviceFor: z.string().optional(),
+            /** Ruling 539: the exact label the description is taken from. Carried because zod strips unknown keys. */
+            source: z.object({ label: z.string(), url: z.string() }).optional(),
+            description: z.string(),
+            ungradedNote: z.string().optional(),
+            /** Ruling 254: why no grade is published (`provisional`, `class-term`, `label-note` ...). */
+            reviewStatus: z.string().optional(),
+            matchedVia: z.enum(['exact', 'alias', 'component', 'example', 'class']).optional(),
+            /**
+             * Owner ruling 192.2: the forms of the medication this row applies to,
+             * and, when the caller has not said which form it takes, the question
+             * that replaces the row's tablet advice. Carried because zod strips
+             * unknown keys, and a dropped question would print nothing to answer.
+             */
+            routes: z.array(z.string()).optional(),
+            routeClarification: z.string().optional(),
+          }),
+        ]),
+      ),
+      /** The site keeps this supplement from somebody on this medicine (no recommendation, no experiment). Absent is no clearance. */
+      withheld: z.literal(true).optional(),
+      /**
+       * The curated medicine table's rows for this pair, with their advice (pharmacist item 246, row 10). For 373 of 844 table pairs
+       * (magnesium with levothyroxine) it is the only array with a row. Declared because zod strips what it does not declare: an
+       * undeclared array would print "not assessed" for a pair the site warns about, and would leave the MCP and `--json` output without it.
+       */
+      medicationWarnings: z
+        .array(
+          z.object({
+            basis: z.enum(['pair', 'enzyme']).optional(),
+            description: z.string(),
+            checkFirst: z.string().optional(),
+            criticalNote: z.string().optional(),
+            reviewState: z.string().optional(),
+            reviewStatus: z.string().optional(),
+            severity: z.string().optional(),
+            ungradedNote: z.string().optional(),
+            recommendation: z.string().optional(),
+            routeClarification: z.string().optional(),
+          }),
+        )
+        .optional(),
+      overallSafetyRating: z.string().optional(),
+      checkFirst: z.array(z.string()).optional(),
+    })
+    .transform(withoutConflictingRating),
   meta: z
     .object({
       /**
@@ -239,8 +302,8 @@ type PathwayData = z.infer<typeof PathwayResponse>['data'];
 type DrugData = z.infer<typeof DrugResponse>['data'];
 
 type InteractionsResult =
-  | { mode: 'standard'; data: StandardData; pathwaySkipped: boolean }
-  | { mode: 'pathway'; data: PathwayData }
+  | { mode: 'standard'; data: StandardData; pathwaySkipped: boolean; notices?: string[] }
+  | { mode: 'pathway'; data: PathwayData; notices?: string[] }
   | {
       mode: 'medication';
       medication: string;
@@ -385,14 +448,17 @@ export const interactions = defineCapability({
     // Pathway analysis is a pair-only engine; for >2 fall back to standard mode.
     if (input.pathway && slugs.length === 2) {
       const res = await apiGet<unknown>('/interactions', { query: { supplements, pathway: 'true' } });
-      return { mode: 'pathway', data: PathwayResponse.parse(res).data };
+      const { data, meta } = PathwayResponse.parse(res);
+      return { mode: 'pathway', data, ...pairNotices(meta) };
     }
 
     const res = await apiGet<unknown>('/interactions', { query: { supplements } });
+    const { data, meta } = StandardResponse.parse(res);
     return {
       mode: 'standard',
-      data: StandardResponse.parse(res).data,
+      data,
       pathwaySkipped: Boolean(input.pathway) && slugs.length !== 2,
+      ...pairNotices(meta),
     };
   },
   format: {
@@ -400,7 +466,11 @@ export const interactions = defineCapability({
       if (r.mode === 'medication') {
         const out: string[] = [bold(`Interactions with ${r.medication}`), ''];
         for (const d of r.results) {
-          if (d.drugInteractions.length === 0) {
+          if (d.withheld)
+            out.push(
+              `  ${d.supplement.name}  ${yellow('SupStack does not recommend this supplement to someone who takes this medicine.')}`,
+            );
+          if (d.drugInteractions.length === 0 && !d.medicationWarnings?.length) {
             // An empty list is only CLEAR when the server says the input was
             // assessed. Anything else is "we could not check", which must not
             // be printed in green.
@@ -409,21 +479,18 @@ export const interactions = defineCapability({
             // already said otherwise, which is the whole lesson: a comment does
             // not change what a consumer does.
             const clear = r.assessmentState === 'clear';
-            // Naming the CAUSE only where we know it. 'unassessed' is the state
-            // the server sets for an input it could not identify; the others
-            // mean something was found and is not graded.
-            const why =
-              r.assessmentState === 'unassessed' ? dim('(medication not recognised)') : dim('(not graded)');
+            // No reason here. "Medication not recognised" stood for every unassessed answer, so it was printed for bisoprolol, which we
+            // know and do not cover, and no API field tells an unknown word apart. The notice below names the medicine and says why.
             // ⚠️ Pharmacist ruling 263 (7 October 2026): "clear" is a library
             // coverage statement, never safety. Her sentence, not green, and
             // never "no known interaction".
             out.push(
               clear
                 ? `  ${d.supplement.name}  ${r.coverageStatement ?? NO_DOCUMENTED_INTERACTION}`
-                : `  ${d.supplement.name}  ${yellow('not assessed')}  ${why}`,
+                : `  ${d.supplement.name}  ${yellow('not assessed')}`,
             );
           } else {
-            for (const di of d.drugInteractions) {
+            for (const di of withoutSaidCritical(d.drugInteractions, d.medicationWarnings)) {
               // An ungraded row must never be printed as a severity word — the
               // colour alone would read as a graded verdict.
               const ungraded = di.reviewState === 'ungraded';
@@ -450,6 +517,8 @@ export const interactions = defineCapability({
               // above prints "grade not validated" instead of the severity.
               const provisional = di.reviewState !== 'ungraded' && di.gradeConfidence === 'provisional';
               out.push(`  ${d.supplement.name}  ${grade}  ${dim(`(${di.medication})`)}${via}`);
+              if (di.reviewState !== 'ungraded' && di.criticalNote)
+                out.push(`    ${yellow(di.criticalNote)}`);
               out.push(`    ${dim(di.description)}`);
               // Ruling 192.2: the server withheld the row's tablet advice because
               // the form is unknown. Print its question, never a silence.
@@ -458,6 +527,27 @@ export const interactions = defineCapability({
               if (di.reviewState !== 'ungraded' && provisional && di.provisionalNote) {
                 out.push(`    ${yellow(di.provisionalNote)}`);
               }
+            }
+            for (const w of d.medicationWarnings ?? []) {
+              // A grade on the graded arm only, as the API sends it (ruling 254).
+              const grade =
+                w.reviewStatus === 'graded' && w.severity
+                  ? drugSeverityColor(w.severity)
+                  : w.reviewStatus === 'provisional'
+                    ? yellow('grade not validated')
+                    : yellow('not graded');
+              out.push(`  ${d.supplement.name}  ${grade}`);
+              // Said before anything else about the pair.
+              if (w.checkFirst) out.push(`    ${yellow(w.checkFirst)}`);
+              if (w.criticalNote) out.push(`    ${yellow(w.criticalNote)}`);
+              out.push(`    ${dim(w.description)}`);
+              // An ungraded row's notice is both fields. The API keeps both for a client that shows one, and it is printed once here.
+              if (w.recommendation && !w.description.includes(w.recommendation))
+                out.push(`    ${w.recommendation}`);
+              if (w.routeClarification) out.push(`    ${yellow(w.routeClarification)}`);
+              // An ungraded row's approved notice already carries its note.
+              if (w.ungradedNote && !`${w.description} ${w.recommendation ?? ''}`.includes(w.ungradedNote))
+                out.push(`    ${yellow(w.ungradedNote)}`);
             }
           }
         }
@@ -484,6 +574,7 @@ export const interactions = defineCapability({
             ...(a.guidance ? [a.guidance] : []),
             ...(a.pathwayInference ? ['', dim(a.pathwayInference)] : []),
             ...(a.note ? ['', dim(a.note)] : []),
+            ...(r.notices ?? []).flatMap((n) => ['', yellow(n)]),
           ].join('\n');
         }
         const out = [
@@ -491,12 +582,15 @@ export const interactions = defineCapability({
           // An unsigned pair has no score or confidence to print — the route
           // stops sending them, and inventing a placeholder would be worse.
           a.reviewState === 'ungraded'
-            ? `  ${yellow('not graded')}  ${dim('(under clinical review)')}`
+            ? (a.guidance ?? '').startsWith('This precaution has no severity grade.')
+              ? `  ${yellow('not graded')}`
+              : `  ${yellow('not graded')}  ${dim('(under clinical review)')}`
             : a.provisionalGrade
               ? `  ${yellow('grade not validated')}  ${dim('(held for clinical review)')}`
               : dim(`score ${a.score}/100 · confidence ${a.confidence}/100`),
           '',
           a.reviewState === 'ungraded' ? (a.guidance ?? '') : (a.explanation ?? ''),
+          ...(a.advice ? ['', a.advice] : []),
         ];
         if (a.sharedTargets.length) {
           out.push('', bold('Shared targets'));
@@ -508,6 +602,7 @@ export const interactions = defineCapability({
           out.push('', bold('Mechanisms'));
           for (const m of a.mechanisms) out.push(`  ${m.description} (${dim(m.impact)})`);
         }
+        for (const n of r.notices ?? []) out.push('', yellow(n));
         return out.join('\n');
       }
 
@@ -517,9 +612,10 @@ export const interactions = defineCapability({
       }
       out.push(
         bold('Supplements'),
-        ...r.data.supplements.map(
-          (s) => `  ${s.name}${s.safetyRating ? dim(`  safety: ${s.safetyRating}`) : ''}`,
-        ),
+        ...r.data.supplements.flatMap((s) => [
+          `  ${s.name}${ratingText(s.safetyRating, s.safetyLabel) ? dim(`  safety: ${ratingText(s.safetyRating, s.safetyLabel)}`) : ''}`,
+          ...checkFirstLines(s.checkFirst).map((l) => `  ${l}`),
+        ]),
       );
       if (r.data.supplementInteractions.length) {
         out.push('', bold('Interactions'));
@@ -530,11 +626,14 @@ export const interactions = defineCapability({
               : i.reviewState === 'ungraded'
                 ? i.reviewStatus === 'provisional'
                   ? `  ${i.between.join(' + ')}  ${yellow('grade not validated')}  ${dim('(held for clinical review)')}`
-                  : `  ${i.between.join(' + ')}  ${yellow('not graded')}  ${dim('(under clinical review)')}`
+                  : i.reviewStatus === 'product-precaution'
+                    ? `  ${i.between.join(' + ')}  ${yellow('not graded')}`
+                    : `  ${i.between.join(' + ')}  ${yellow('not graded')}  ${dim('(under clinical review)')}`
                 : i.gradeConfidence === 'provisional'
                   ? `  ${i.between.join(' + ')}  ${severityColor(i.severity)}  ${yellow('grade not validated')}`
                   : `  ${i.between.join(' + ')}  ${severityColor(i.severity)}${i.tier ? ' · ' + drugSeverityColor(i.tier) : ''}`,
           );
+          if (i.criticalNote) out.push(`    ${yellow(i.criticalNote)}`);
           out.push(`    ${dim(i.description)}`);
           if (i.recommendation) out.push(`    ${dim(i.recommendation)}`);
           if (i.reviewStatus === 'provisional' && i.ungradedNote) out.push(`    ${yellow(i.ungradedNote)}`);
@@ -555,8 +654,47 @@ export const interactions = defineCapability({
           out.push(`    ${dim(c.concern)}`);
         }
       }
+      for (const n of r.notices ?? []) out.push('', yellow(n));
       return out.join('\n');
     },
     json: (r): unknown => r,
   },
 });
+
+/**
+ * An entry row whose whole text a critical warning of the same answer carries is not printed above it: the row's scale ends at "severe", so one
+ * sentence stood there with two grades (St John's wort with the pill or the implant). Any other row stays.
+ */
+export function withoutSaidCritical<T extends { description: string }>(
+  rows: readonly T[],
+  warnings: readonly { description: string; recommendation?: string; severity?: string }[] = [],
+): T[] {
+  const said = warnings
+    .filter((w) => w.severity === 'critical')
+    .map((w) => `${w.description} ${w.recommendation ?? ''}`.trim());
+  return rows.filter(
+    (r) => !said.some((text) => text === r.description || text.endsWith(`: ${r.description}`)),
+  );
+}
+
+/**
+ * For a reader that shows the whole JSON (the MCP server): a warning whose `description` already holds its whole `recommendation` carries the
+ * text once. Nothing is lost, and the API itself keeps both fields.
+ */
+export function onceEach<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(onceEach) as T;
+  if (!value || typeof value !== 'object') return value;
+  const out = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, onceEach(v)])) as Record<
+    string,
+    unknown
+  >;
+  const { description, recommendation } = out;
+  if (
+    typeof description === 'string' &&
+    typeof recommendation === 'string' &&
+    recommendation &&
+    description.includes(recommendation)
+  )
+    delete out.recommendation;
+  return out as T;
+}

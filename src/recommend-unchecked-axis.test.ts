@@ -26,7 +26,13 @@ import { runRecommend } from './recommend';
 const UNCHECKED = "This entry's verdict depends on smoking status, which this profile has never stated.";
 const LOW_FINDING = 'A mild note nobody needs to act on.';
 
-type TestWarning = { type: string; severity: string | null; ungraded?: boolean; message: string };
+type TestWarning = {
+  type: string;
+  severity: string | null;
+  ungraded?: boolean;
+  message: string;
+  reviewStatus?: string;
+};
 
 function rec(warnings: TestWarning[]) {
   return {
@@ -141,6 +147,38 @@ describe('an ungraded warning is shown, and not shown as a grade', () => {
     const text = written.join('');
     expect(text, 'the reader must be told no grade was assigned').toMatch(/not graded/i);
     expect(text, 'the graded marker would read as a clinical verdict').not.toContain('\u26A0');
+  });
+
+  // Pharmacist 26 Nov 2026 Q4 A (owner adopted): an ungraded row that is ungraded BY DECISION has nothing awaiting review. The API says
+  // so in `reviewStatus`, and the CLI must not print "awaiting review" beside the "no severity grade" text it was handed.
+  it.each(['product-precaution', 'assessment-note', 'uncertain-significance'])(
+    'a %s is "no severity grade", never "awaiting review"',
+    async (reviewStatus) => {
+      mockApi([{ type: 'interaction', severity: null, ungraded: true, reviewStatus, message: UNGRADED }]);
+      await runRecommend(5, false);
+      const text = written.join('');
+      expect(text).toContain(UNGRADED);
+      expect(text).toContain('no severity grade');
+      expect(text).not.toMatch(/awaiting review/i);
+      expect(text).not.toContain('\u26A0');
+    },
+  );
+
+  it('a held grade, or an older API with no reviewStatus, keeps the awaiting-review label', async () => {
+    for (const reviewStatus of ['provisional', 'class-term', undefined]) {
+      written.length = 0;
+      mockApi([
+        {
+          type: 'interaction',
+          severity: null,
+          ungraded: true,
+          ...(reviewStatus ? { reviewStatus } : {}),
+          message: UNGRADED,
+        },
+      ]);
+      await runRecommend(5, false);
+      expect(written.join(''), String(reviewStatus)).toMatch(/awaiting review/i);
+    }
   });
 
   it('a genuinely graded warning keeps the graded marker, so this is not "drop the marker"', async () => {

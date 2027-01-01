@@ -13,6 +13,7 @@ import { attachExamples } from './help-text';
 import { ApiError } from './http';
 import { bold, cyan, dim, red } from './output';
 import { capabilities } from './registry';
+import { optionFor } from './repeat-option';
 import { networkLossText, UnknownOutcomeError } from './unknown-outcome';
 import { VERSION } from './version';
 
@@ -169,7 +170,7 @@ export function buildProgram(): Command {
     const signature = cap.cli.args ? `${cap.cli.command} ${cap.cli.args}` : cap.cli.command;
     const cmd = program.command(signature).description(cap.description);
     for (const opt of cap.cli.options ?? []) {
-      cmd.option(opt.flags, opt.description, opt.defaultValue);
+      cmd.addOption(optionFor(opt.flags, opt.description, opt.defaultValue));
     }
     // Per-command flags so both `supstack --json define x` and `supstack define x --json` work.
     cmd.option('--json', 'output raw JSON');
@@ -548,10 +549,10 @@ export function buildProgram(): Command {
     .option('--sex <sex>', 'biological sex: male | female')
     .option('--weight <value>', 'weight (0–1000; stored for your records — nothing computes a dose from it)')
     .option('--weight-unit <unit>', 'kg | lbs')
-    .option('--conditions <list>', 'comma-separated health conditions')
-    .option('--medications <list>', 'comma-separated medications')
-    .option('--goals <list>', 'comma-separated goal ids')
-    .option('--current-supplements <list>', 'comma-separated supplement slugs you take')
+    .addOption(optionFor('--conditions <list>', 'comma-separated health conditions'))
+    .addOption(optionFor('--medications <list>', 'comma-separated medications'))
+    .addOption(optionFor('--goals <list>', 'comma-separated goal ids'))
+    .addOption(optionFor('--current-supplements <list>', 'comma-separated supplement slugs you take'))
     .option('--sleep-hours <n>', 'average nightly sleep hours (0–24)')
     .option('--exercise <freq>', 'exercise frequency: none | 1-2 | 3-4 | 5+')
     .option('--diet <type>', 'diet: omnivore | vegetarian | vegan | keto | paleo | mediterranean | other')

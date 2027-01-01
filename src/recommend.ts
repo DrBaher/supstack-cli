@@ -1,7 +1,9 @@
+import { checkFirstLines, withoutConflictingRating } from './check-first';
 import { NotLoggedInError } from './cloud-stack';
 import { getToken } from './config';
 import { apiGetAuthed } from './http';
 import { bold, cyan, dim, green, yellow } from './output';
+import { callerNoticeLines } from './cloud-stack';
 
 interface Recommendation {
   supplement: {
@@ -9,8 +11,8 @@ interface Recommendation {
     slug: string;
     name: string;
     shortDescription?: string | null;
-    evidence: { score?: number; level?: string };
-    safety: { overallRating?: string };
+    evidence: { score?: number | null; level?: string | null; scored?: boolean };
+    safety: { overallRating?: string; checkFirst?: string[] };
   };
   scores: { composite: number };
   goalBreakdown: { goalId: string; goalName: string; relevanceScore: number; isPrimaryMatch: boolean }[];
@@ -25,8 +27,13 @@ interface Recommendation {
    * crosses the route into this consumer." Both halves are fixed — the union
    * here, and the composition test in ungraded-composition.test.ts.
    */
-  warnings: ({ type: string; message: string } & (
-    | { severity: 'info' | 'mild' | 'moderate'; ungraded?: false }
+  warnings: ({ type: string; message: string; reviewStatus?: string } & (
+    | {
+        severity: 'info' | 'mild' | 'moderate';
+        ungraded?: false;
+        /** The full grade of an interaction. `severity` stops at `moderate`. An older API omits it. */
+        grade?: 'minor' | 'moderate' | 'major' | 'critical';
+      }
     | { severity: null; ungraded: true }
   ))[];
   /** Why this row was lifted for the caller's diet, when it was. */
@@ -54,6 +61,8 @@ interface RecommendData {
      */
     coverageNotice?: string | null;
     medicineNotices?: string[];
+    unrecognisedConditions?: string[];
+    unrecognisedConditionsNote?: string;
     /**
      * Owner decision 4 (6 October 2026): entries the dose-form gate held back
      * (red yeast rice, vitamin E) until a product's dose and form are recorded,
@@ -99,7 +108,11 @@ export async function getRecommendations(limit: number, fetchImpl?: typeof fetch
     data: { recommendations: Recommendation[] };
     meta: RecommendData['meta'];
   }>(`/me/recommend?limit=${encodeURIComponent(limit)}`, requireToken(), { fetchImpl });
-  return { recommendations: res.data.recommendations, meta: res.meta };
+  const recommendations = res.data.recommendations.map((r) => ({
+    ...r,
+    supplement: { ...r.supplement, safety: withoutConflictingRating(r.supplement.safety ?? {}) },
+  }));
+  return { recommendations, meta: res.meta };
 }
 
 function out(line = ''): void {
@@ -129,9 +142,7 @@ export async function runRecommend(limit: number, asJson: boolean): Promise<void
   if (teenNotice) out(teenNotice);
   // Rulings 197.3 and 197.2: about the caller's medicines, not any one
   // recommendation, so printed once above the list.
-  for (const line of [meta.coverageNotice, ...(meta.medicineNotices ?? [])]) {
-    if (line) out(yellow(line));
-  }
+  for (const line of callerNoticeLines(meta)) out(yellow(line));
   // Owner decision 4: what the dose-form gate held back, verbatim from the API.
   const held = meta.heldForRegimen ?? [];
   for (const h of held) out(h.notice);
@@ -144,7 +155,12 @@ export async function runRecommend(limit: number, asJson: boolean): Promise<void
   out();
   for (const r of recommendations) {
     const ev = r.supplement.evidence;
-    const evStr = ev.score !== undefined ? ` · evidence ${ev.score}/10` : '';
+    const evStr =
+      ev.score === null || ev.scored === false
+        ? ' · evidence not scored'
+        : ev.score !== undefined
+          ? ` · evidence ${ev.score}/10`
+          : '';
     out(
       `${bold(r.supplement.name)} ${dim(r.supplement.slug)}  ${cyan(`${r.scores.composite}/100`)}${dim(evStr)}`,
     );
@@ -155,6 +171,7 @@ export async function runRecommend(limit: number, asJson: boolean): Promise<void
     // A reason, not a warning: the API lifted this row for the caller's diet
     // and says why. Rendered unconditionally — a score that moved with no
     // visible cause is the round-48 shape.
+    for (const line of checkFirstLines(r.supplement.safety.checkFirst)) out(line);
     if (r.dietConcern) out(`  ${green('✚')} ${dim(r.dietConcern.message)}`);
     for (const w of r.warnings) {
       /**
@@ -185,9 +202,18 @@ export async function runRecommend(limit: number, asJson: boolean): Promise<void
          * The marker is the one already used for "looked at, not a finding",
          * and the label states the reason rather than implying a tier.
          */
-        out(`  ${dim('○')} ${dim(`${w.message} (not graded — awaiting review)`)}`);
-      } else if (atLeastModerate(w.severity)) {
-        out(`  ${yellow('⚠')} ${dim(w.message)}`);
+        // Pharmacist 26 Nov 2026 Q4 A: a row ungraded BY DECISION has nothing awaiting review. The API says so in `reviewStatus`
+        // (an older API omits it and keeps the old label).
+        const byDecision =
+          w.reviewStatus === 'product-precaution' ||
+          w.reviewStatus === 'assessment-note' ||
+          w.reviewStatus === 'uncertain-significance';
+        out(
+          `  ${dim('○')} ${dim(`${w.message} (${byDecision ? 'no severity grade' : 'not graded — awaiting review'})`)}`,
+        );
+      } else if (atLeastModerate(w.severity) || /\bemergency\b|\b112\b/i.test(w.message)) {
+        const high = w.grade === 'major' || w.grade === 'critical' ? `${w.grade}: ` : '';
+        out(`  ${yellow('⚠')} ${high ? bold(high) : ''}${dim(w.message)}`);
       }
     }
   }

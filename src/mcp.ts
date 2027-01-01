@@ -4,6 +4,7 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z, ZodError } from 'zod';
 
+import { onceEach } from './capabilities/interactions';
 import { DISCLAIMER } from './constants';
 import { urgentTopHidesMonitoring } from './experiments';
 import { ApiError, setClientTag } from './http';
@@ -206,7 +207,9 @@ export function buildMcpServer(): Server {
     if (cap) {
       try {
         const output = await cap.handler(cap.inputSchema.parse(args));
-        return { content: [{ type: 'text', text: JSON.stringify(cap.format.json(output), null, 2) }] };
+        return {
+          content: [{ type: 'text', text: JSON.stringify(onceEach(cap.format.json(output)), null, 2) }],
+        };
       } catch (err) {
         return { isError: true, content: [{ type: 'text', text: formatToolError(err) }] };
       }

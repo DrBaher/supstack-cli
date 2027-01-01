@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { defineCapability } from '../capability';
+import { ratingText, withoutConflictingRating } from '../check-first';
 import { DISCLAIMER } from '../constants';
 import { apiGet } from '../http';
 import { dim } from '../output';
@@ -10,7 +11,10 @@ const Detail = z.object({
   name: z.string(),
   slug: z.string(),
   shortDescription: z.string().nullish(),
-  evidence: z.object({ score: z.number().optional(), level: z.string().optional() }).optional(),
+  benefitWarning: z.string().optional(), // item 975-1
+  evidence: z
+    .object({ score: z.number().nullish(), level: z.string().nullish(), scored: z.boolean().optional() })
+    .optional(),
   // Ruling 541: `doseStatement` (her W541) is exported in place of the prose for no endorsed dose.
   dosage: z
     .object({
@@ -32,22 +36,29 @@ const Detail = z.object({
   safety: z
     .object({
       overallRating: z.string().optional(),
+      checkFirst: z.array(z.string()).optional(),
+      safetyLabel: z.string().optional(),
       contraindications: z.array(z.string()).optional(),
     })
+    .transform(withoutConflictingRating)
     .optional(),
 });
 
 interface ExportItem {
   slug: string;
   name: string;
+  benefitWarning?: string;
   description?: string;
-  evidenceScore?: number;
+  /** `null` for an unscored entry. */
+  evidenceScore?: number | null;
   dose?: string;
   /** Item 834: her W721, when the API publishes no source-matched dose range. */
   doseRangeStatement?: string;
   doseCaveat?: string;
   doseAssessmentStatement?: string;
   safety?: string;
+  /** In place of `safety`, when a warning of the entry conflicts with it. */
+  checkFirst?: string[];
   contraindications?: string[];
 }
 
@@ -69,12 +80,14 @@ async function fetchItem(slug: string): Promise<ExportItem | null> {
       slug: d.slug,
       name: d.name,
       description: d.shortDescription ?? undefined,
-      evidenceScore: d.evidence?.score,
+      ...(d.benefitWarning ? { benefitWarning: d.benefitWarning } : {}),
+      evidenceScore: d.evidence?.scored === false ? null : d.evidence?.score,
       dose: d.dosage?.doseStatement ?? d.dosage?.recommended ?? undefined,
       doseRangeStatement: d.dosage?.rangeStatement ?? undefined,
       doseCaveat: d.dosage?.caveat ?? undefined,
       doseAssessmentStatement: d.dosage?.assessmentStatement ?? undefined,
-      safety: d.safety?.overallRating,
+      safety: ratingText(d.safety?.overallRating, d.safety?.safetyLabel),
+      checkFirst: d.safety?.checkFirst,
       contraindications: d.safety?.contraindications?.length ? d.safety.contraindications : undefined,
     };
   } catch {
@@ -87,14 +100,17 @@ function toMarkdown(items: ExportItem[]): string {
   const lines = ['# My SupStack Stack', ''];
   for (const it of items) {
     lines.push(`## ${it.name}`);
+    if (it.benefitWarning) lines.push('', `> ⚠ ${it.benefitWarning}`);
     if (it.description) lines.push('', it.description);
     const facts: string[] = [];
     if (it.dose) facts.push(`- **Dose:** ${it.dose}`);
     if (it.doseRangeStatement) facts.push(`- **Dose range:** ${it.doseRangeStatement}`);
     if (it.doseCaveat) facts.push(`- **Dose note:** ${it.doseCaveat}`);
     if (it.doseAssessmentStatement) facts.push(`- **Dose assessment:** ${it.doseAssessmentStatement}`);
-    if (it.evidenceScore !== undefined) facts.push(`- **Evidence:** ${it.evidenceScore}/10`);
+    if (it.evidenceScore === null) facts.push('- **Evidence:** not scored');
+    else if (it.evidenceScore !== undefined) facts.push(`- **Evidence:** ${it.evidenceScore}/10`);
     if (it.safety) facts.push(`- **Safety:** ${it.safety}`);
+    if (it.checkFirst?.length) facts.push(`- **Safety:** ${it.checkFirst.join(' ')}`);
     if (it.contraindications?.length) {
       facts.push(`- **Do not take if:** ${it.contraindications.join('; ')}`);
     }
